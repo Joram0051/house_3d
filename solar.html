@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Solar System</title>
+<style>
+  body{margin:0;overflow:hidden;background:#000;touch-action:none}
+  #ui{position:fixed;top:12px;left:12px;color:#fff;font:14px sans-serif;background:rgba(0,0,0,.55);padding:10px 12px;border-radius:10px}
+  #name{font-weight:bold;margin-bottom:6px}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="ui">
+  <div id="name">Tap a planet</div>
+  Speed <input id="spd" type="range" min="0" max="5" step="0.1" value="1">
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// Scene, camera, renderer
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 1000);
+cam.position.set(0, 35, 55);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight);
+r.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(r.domElement);
+
+const controls = new OrbitControls(cam, r.domElement);
+controls.enableDamping = true;
+
+// Stars
+const starPos = [];
+for (let i = 0; i < 1500; i++) {
+  const v = new THREE.Vector3().randomDirection().multiplyScalar(300 + Math.random() * 200);
+  starPos.push(v.x, v.y, v.z);
+}
+const stars = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(starPos, 3)),
+  new THREE.PointsMaterial({ color: 0xffffff, size: 1.2 })
+);
+scene.add(stars);
+
+// Sun and light
+const sun = new THREE.Mesh(
+  new THREE.SphereGeometry(4, 32, 32),
+  new THREE.MeshBasicMaterial({ color: 0xffcc33 })
+);
+sun.userData.name = "Sun";
+scene.add(sun, new THREE.PointLight(0xffffff, 3000, 0), new THREE.AmbientLight(0xffffff, 0.15));
+
+// Planets: name, size, distance, color, orbit speed
+const data = [
+  ["Mercury", 0.4, 7, 0xaaaaaa, 4.1],
+  ["Venus", 0.9, 10, 0xe8c07a, 3.0],
+  ["Earth", 1.0, 14, 0x3b82f6, 2.5],
+  ["Mars", 0.6, 18, 0xd1492e, 2.0],
+  ["Jupiter", 2.4, 25, 0xd9a066, 1.1],
+  ["Saturn", 2.0, 32, 0xe3cf8f, 0.8],
+  ["Uranus", 1.4, 38, 0x7fe0e8, 0.55],
+  ["Neptune", 1.3, 44, 0x4166f5, 0.45]
+];
+
+const planets = [];
+data.forEach(([name, size, dist, color, speed], i) => {
+  const pivot = new THREE.Group();            // rotates to orbit
+  pivot.rotation.y = i * 1.1;
+  const p = new THREE.Mesh(
+    new THREE.SphereGeometry(size, 32, 32),
+    new THREE.MeshStandardMaterial({ color })
+  );
+  p.position.x = dist;
+  p.userData.name = name;
+  pivot.add(p);
+  scene.add(pivot);
+
+  // orbit ring
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(dist - 0.03, dist + 0.03, 128),
+    new THREE.MeshBasicMaterial({ color: 0x444444, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = Math.PI / 2;
+  scene.add(ring);
+
+  // Saturn's rings
+  if (name === "Saturn") {
+    const sr = new THREE.Mesh(
+      new THREE.RingGeometry(2.8, 4.2, 64),
+      new THREE.MeshBasicMaterial({ color: 0xc9b37a, side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+    );
+    sr.rotation.x = Math.PI / 2.3;
+    p.add(sr);
+  }
+
+  // Moon for Earth
+  let moonPivot = null;
+  if (name === "Earth") {
+    moonPivot = new THREE.Group();
+    const moon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xcccccc })
+    );
+    moon.position.x = 2;
+    moon.userData.name = "Moon";
+    moonPivot.add(moon);
+    p.add(moonPivot);
+  }
+
+  planets.push({ pivot, p, speed, moonPivot });
+});
+
+// Tap a planet to see its name
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const label = document.getElementById("name");
+let down = null;
+addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+addEventListener("pointerup", (e) => {
+  if (!down || e.target.tagName === "INPUT") return;
+  if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, cam);
+  const hit = ray.intersectObjects(scene.children, true).find((h) => h.object.userData.name);
+  label.textContent = hit ? hit.object.userData.name : "Tap a planet";
+});
+
+addEventListener("resize", () => {
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+  r.setSize(innerWidth, innerHeight);
+});
+
+// Animation loop
+const spd = document.getElementById("spd");
+const clock = new THREE.Clock();
+r.setAnimationLoop(() => {
+  const dt = clock.getDelta() * spd.value;
+  planets.forEach(({ pivot, p, speed, moonPivot }) => {
+    pivot.rotation.y += speed * 0.1 * dt;   // orbit the sun
+    p.rotation.y += dt * 2;                 // spin
+    if (moonPivot) moonPivot.rotation.y += dt * 3;
+  });
+  sun.rotation.y += dt * 0.3;
+  controls.update();
+  r.render(scene, cam);
+});
+</script>
+</body>
+</html>
